@@ -22,7 +22,6 @@ cachyos-calamares
 cachyos-cli-installer-new
 cachyos-drm-awaiter
 cachyos-fish-config
-cachyos-hello
 cachyos-hooks
 cachyos-kde-settings
 cachyos-keyring
@@ -181,6 +180,7 @@ power-profiles-daemon
 pv
 python
 python-pip
+python-pyqt6
 qemu-guest-agent
 realtime-privileges
 refind

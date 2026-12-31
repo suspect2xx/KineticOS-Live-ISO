@@ -1,0 +1,14 @@
+# remove from airootfs!
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = cachyos-hooks
+Target = cachyos-settings
+Target = filesystem
+Target = lsb-release
+
+[Action]
+Description = Enforcing KineticOS branding...
+When = PostTransaction
+Exec = /usr/bin/bash -c 'printf "NAME=\"KineticOS\"\nPRETTY_NAME=\"KineticOS\"\nID=kineticos\nID_LIKE=arch\nBUILD_ID=rolling\nANSI_COLOR=\"38;2;0;229;255\"\nHOME_URL=\"https://github.com/kineticos-linux\"\nDOCUMENTATION_URL=\"https://github.com/kineticos-linux\"\nSUPPORT_URL=\"https://github.com/kineticos-linux\"\nBUG_REPORT_URL=\"https://github.com/kineticos-linux\"\nLOGO=kineticos\n" > /etc/os-release; printf "DISTRIB_ID=KineticOS\nDISTRIB_RELEASE=rolling\nDISTRIB_DESCRIPTION=\"KineticOS Linux\"\n" > /etc/lsb-release; echo "KineticOS" > /etc/hostname; rm -f /etc/xdg/autostart/cachyos-hello.desktop /etc/skel/.config/autostart/cachyos-hello.desktop'

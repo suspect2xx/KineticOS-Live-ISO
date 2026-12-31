@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=KineticOS Hello
+Comment=Welcome screen for KineticOS Live Environment
+Exec=/usr/local/bin/kineticos-hello
+Icon=/usr/share/pixmaps/kineticos.png
+Terminal=false
+Categories=System;
+X-KDE-Autostart-enabled=true

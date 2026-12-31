@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+import os
+import subprocess
+import sys
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+STYLE = """
+QMainWindow, QWidget {
+    background-color: #080c12;
+    color: #e8f4fc;
+    font-family: "Noto Sans", "Segoe UI", sans-serif;
+}
+#Card {
+    background-color: #0d131d;
+    border: 1px solid #1e2e42;
+    border-radius: 10px;
+}
+#Title {
+    color: #e8f4fc;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 1px;
+}
+#Subtitle {
+    color: #00e5ff;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 2px;
+}
+#BodyText {
+    color: #94a3b8;
+    font-size: 13px;
+}
+QPushButton {
+    background-color: #121c2a;
+    color: #e8f4fc;
+    border: 1px solid #1e334a;
+    border-radius: 7px;
+    padding: 11px 16px;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background-color: #17273b;
+    border-color: #00e5ff;
+    color: #00e5ff;
+}
+#PrimaryBtn {
+    background-color: #00e5ff;
+    color: #080c12;
+    border: 1px solid #00e5ff;
+}
+#PrimaryBtn:hover {
+    background-color: #38ecff;
+    color: #080c12;
+}
+#Footer {
+    color: #475569;
+    font-size: 11px;
+}
+"""
+
+
+def run_cmd(cmd: list[str]) -> None:
+    try:
+        subprocess.Popen(cmd, start_new_session=True)
+    except Exception as exc:
+        print(f"Failed to launch {cmd}: {exc}", file=sys.stderr)
+
+
+class KineticHello(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("KineticOS Hello")
+        self.setFixedSize(620, 460)
+
+        root = QWidget()
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(28, 26, 28, 22)
+        outer.setSpacing(18)
+
+        # Header
+        header = QHBoxLayout()
+        header.setSpacing(16)
+
+        logo_lbl = QLabel()
+        logo_path = "/usr/share/pixmaps/kineticos.png"
+        if os.path.exists(logo_path):
+            pix = QPixmap(logo_path).scaled(
+                64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+            logo_lbl.setPixmap(pix)
+        header.addWidget(logo_lbl)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(3)
+        title = QLabel("Welcome to KineticOS")
+        title.setObjectName("Title")
+        subtitle = QLabel("DEV  //  HARDENED  //  ROLLING")
+        subtitle.setObjectName("Subtitle")
+        title_col.addWidget(title)
+        title_col.addWidget(subtitle)
+        header.addLayout(title_col)
+        header.addStretch()
+        outer.addLayout(header)
+
+        # Card
+        card = QWidget()
+        card.setObjectName("Card")
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 18, 20, 18)
+        card_layout.setSpacing(14)
+
+        desc = QLabel(
+            "KineticOS is built on the Arch / CachyOS performance base with preinstalled "
+            "development toolchains and security hardening utilities."
+        )
+        desc.setObjectName("BodyText")
+        desc.setWordWrap(True)
+        card_layout.addWidget(desc)
+
+        install_btn = QPushButton("Launch KineticOS Installer")
+        install_btn.setObjectName("PrimaryBtn")
+        install_btn.clicked.connect(
+            lambda: run_cmd(["/usr/local/bin/calamares-online.sh"])
+        )
+        card_layout.addWidget(install_btn)
+
+        row1 = QHBoxLayout()
+        row1.setSpacing(10)
+        term_btn = QPushButton("Open Terminal")
+        term_btn.clicked.connect(lambda: run_cmd(["alacritty"]))
+        info_btn = QPushButton("System Info")
+        info_btn.clicked.connect(
+            lambda: run_cmd(["alacritty", "-e", "bash", "-c", "cat /etc/os-release; echo; inxi -F; echo; read -p 'Press Enter to close...'"])
+        )
+        row1.addWidget(term_btn)
+        row1.addWidget(info_btn)
+        card_layout.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(10)
+        sec_btn = QPushButton("Firewall & Security Check")
+        sec_btn.clicked.connect(
+            lambda: run_cmd(["alacritty", "-e", "bash", "-c", "sudo lynis audit system --quick; read -p 'Press Enter to close...'"])
+        )
+        git_btn = QPushButton("KineticOS GitHub")
+        git_btn.clicked.connect(
+            lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux"])
+        )
+        row2.addWidget(sec_btn)
+        row2.addWidget(git_btn)
+        card_layout.addLayout(row2)
+
+        outer.addWidget(card)
+        outer.addStretch()
+
+        footer_row = QHBoxLayout()
+        footer = QLabel("KineticOS Live Environment  •  https://github.com/kineticos-linux")
+        footer.setObjectName("Footer")
+        close_btn = QPushButton("Close")
+        close_btn.setFixedWidth(100)
+        close_btn.clicked.connect(self.close)
+        footer_row.addWidget(footer)
+        footer_row.addStretch()
+        footer_row.addWidget(close_btn)
+        outer.addLayout(footer_row)
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    app.setStyleSheet(STYLE)
+    app.setFont(QFont("Noto Sans", 10))
+    win = KineticHello()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()
