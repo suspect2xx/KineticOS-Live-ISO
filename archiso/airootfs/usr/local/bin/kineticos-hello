@@ -4,9 +4,13 @@ import subprocess
 import sys
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMainWindow,
@@ -15,168 +19,359 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+AUTOSTART_PATH = os.path.expanduser("~/.config/autostart/kineticos-hello.desktop")
+AUTOSTART_CONTENT = """[Desktop Entry]
+Type=Application
+Name=KineticOS Hello
+Comment=Welcome screen for KineticOS Live Environment
+Exec=/usr/local/bin/kineticos-hello
+Icon=/usr/share/pixmaps/kineticos.png
+Terminal=false
+Categories=System;
+X-KDE-Autostart-enabled=true
+"""
+
 STYLE = """
-QMainWindow, QWidget {
-    background-color: #080c12;
-    color: #e8f4fc;
+QMainWindow, QWidget#Root {
+    background-color: #212428;
+    color: #eff1f5;
     font-family: "Noto Sans", "Segoe UI", sans-serif;
 }
-#Card {
-    background-color: #0d131d;
-    border: 1px solid #1e2e42;
-    border-radius: 10px;
+QLabel {
+    color: #eff1f5;
+    background: transparent;
 }
 #Title {
-    color: #e8f4fc;
-    font-size: 26px;
+    font-size: 27px;
     font-weight: 700;
-    letter-spacing: 1px;
+    color: #f3f5f8;
 }
-#Subtitle {
-    color: #00e5ff;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 2px;
+#Desc {
+    font-size: 12.5px;
+    color: #b7bec9;
 }
-#BodyText {
-    color: #94a3b8;
-    font-size: 13px;
-}
-QPushButton {
-    background-color: #121c2a;
-    color: #e8f4fc;
-    border: 1px solid #1e334a;
-    border-radius: 7px;
-    padding: 11px 16px;
-    font-size: 13px;
-    font-weight: 600;
-}
-QPushButton:hover {
-    background-color: #17273b;
-    border-color: #00e5ff;
-    color: #00e5ff;
-}
-#PrimaryBtn {
-    background-color: #00e5ff;
-    color: #080c12;
-    border: 1px solid #00e5ff;
-}
-#PrimaryBtn:hover {
-    background-color: #38ecff;
-    color: #080c12;
-}
-#Footer {
-    color: #475569;
+#SectionTitle {
     font-size: 11px;
+    font-weight: 700;
+    color: #dce1e8;
+    letter-spacing: 0.8px;
+}
+QPushButton.ActionBtn {
+    background-color: #2d3136;
+    color: #e6e9ef;
+    border: 1px solid #3c4148;
+    border-radius: 5px;
+    padding: 9px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    min-height: 20px;
+}
+QPushButton.ActionBtn:hover {
+    background-color: #353a41;
+    border-color: #4f5761;
+    color: #ffffff;
+}
+QPushButton.ActionBtn:pressed {
+    background-color: #25282c;
+}
+QPushButton.SocialBtn {
+    background-color: #2d3136;
+    border: 1px solid #3c4148;
+    border-radius: 17px;
+    min-width: 34px;
+    max-width: 34px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px;
+}
+QPushButton.SocialBtn:hover {
+    background-color: #383e46;
+    border-color: #5b6572;
+}
+QComboBox {
+    background-color: #2d3136;
+    color: #e6e9ef;
+    border: 1px solid #3c4148;
+    border-radius: 5px;
+    padding: 6px 12px;
+    font-size: 12px;
+    min-width: 118px;
+}
+QComboBox:hover {
+    border-color: #4f5761;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #262a2e;
+    color: #e6e9ef;
+    border: 1px solid #3c4148;
+    selection-background-color: #3a4048;
+}
+QCheckBox {
+    color: #c8cfd9;
+    font-size: 12px;
+    spacing: 8px;
+    background: transparent;
+}
+QCheckBox::indicator {
+    width: 34px;
+    height: 18px;
+    border-radius: 9px;
+    background-color: #353a41;
+    border: 1px solid #484f58;
+}
+QCheckBox::indicator:checked {
+    background-color: #3daee9;
+    border-color: #3daee9;
 }
 """
+
+SVG_ICONS = {
+    "github": '<svg viewBox="0 0 24 24" fill="#eff1f5" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>',
+    "telegram": '<svg viewBox="0 0 24 24" fill="#3daee9" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 0 0-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/></svg>',
+    "discord": '<svg viewBox="0 0 24 24" fill="#5865F2" xmlns="http://www.w3.org/2000/svg"><path d="M20.317 4.37a19.79 19.79 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.74 19.74 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.11 13.11 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.3 12.3 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.84 19.84 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z"/></svg>',
+    "reddit": '<svg viewBox="0 0 24 24" fill="#ff4500" xmlns="http://www.w3.org/2000/svg"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5.93 11.41c.04.22.07.44.07.66 0 2.68-2.69 4.86-6 4.86s-6-2.18-6-4.86c0-.22.03-.44.07-.66a1.42 1.42 0 0 1-.57-1.14 1.42 1.42 0 0 1 2.44-1 7.08 7.08 0 0 1 3.69-1.17l.71-3.33a.3.3 0 0 1 .36-.23l2.37.5a1 1 0 1 1-.12.59l-2.09-.44-.63 2.95a7.02 7.02 0 0 1 3.64 1.17 1.42 1.42 0 0 1 2.44 1c0 .46-.22.88-.57 1.14zM9.25 13a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm5.5 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm-5.17 3.55a.35.35 0 0 0-.02.49c.65.69 1.54 1.03 2.44 1.03s1.79-.34 2.44-1.03a.35.35 0 0 0-.51-.48c-.52.55-1.22.81-1.93.81s-1.41-.26-1.93-.81a.35.35 0 0 0-.49-.01z"/></svg>',
+}
+
+TEXTS = {
+    "en": {
+        "title": "Welcome to KineticOS!",
+        "desc": (
+            "Thank you for trying KineticOS.\n"
+            "Built on the Arch / CachyOS performance base for development, speed, and security hardening."
+        ),
+        "doc": "DOCUMENTATION",
+        "sup": "TOOLS & SUPPORT",
+        "proj": "PROJECT",
+        "inst": "INSTALLATION",
+        "readme": "Read me",
+        "release": "Release notes",
+        "wiki": "GitHub Docs",
+        "sec": "Security audit",
+        "sysinfo": "System info",
+        "terminal": "Open terminal",
+        "involve": "Get involved",
+        "source": "Source code",
+        "settings": "KineticOS Settings",
+        "launch_inst": "Launch installer",
+        "autostart": "Launch at start",
+    },
+    "ru": {
+        "title": "Добро пожаловать в KineticOS!",
+        "desc": (
+            "Спасибо за выбор KineticOS.\n"
+            "Собрано на базе Arch / CachyOS с акцентом на разработку, скорость и безопасность."
+        ),
+        "doc": "ДОКУМЕНТАЦИЯ",
+        "sup": "ИНСТРУМЕНТЫ",
+        "proj": "ПРОЕКТ",
+        "inst": "УСТАНОВКА",
+        "readme": "О системе",
+        "release": "Релизы",
+        "wiki": "GitHub Доки",
+        "sec": "Аудит защиты",
+        "sysinfo": "О железе (inxi)",
+        "terminal": "Терминал",
+        "involve": "Участвовать",
+        "source": "Исходный код",
+        "settings": "Настройки ОС",
+        "launch_inst": "Запустить установщик",
+        "autostart": "Автозапуск",
+    },
+}
+
+
+def make_svg_icon(svg_data: str, size: int = 20) -> QIcon:
+    renderer = QSvgRenderer(svg_data.encode("utf-8"))
+    pix = QPixmap(size, size)
+    pix.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(pix)
+    renderer.render(painter)
+    painter.end()
+    return QIcon(pix)
 
 
 def run_cmd(cmd: list[str]) -> None:
     try:
         subprocess.Popen(cmd, start_new_session=True)
     except Exception as exc:
-        print(f"Failed to launch {cmd}: {exc}", file=sys.stderr)
+        print(f"Launch error for {cmd}: {exc}", file=sys.stderr)
 
 
 class KineticHello(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("KineticOS Hello")
-        self.setFixedSize(620, 460)
+        self.setFixedSize(700, 480)
+        icon_path = "/usr/share/pixmaps/kineticos.png"
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
 
         root = QWidget()
+        root.setObjectName("Root")
         self.setCentralWidget(root)
-        outer = QVBoxLayout(root)
-        outer.setContentsMargins(28, 26, 28, 22)
-        outer.setSpacing(18)
 
-        # Header
-        header = QHBoxLayout()
-        header.setSpacing(16)
+        main = QVBoxLayout(root)
+        main.setContentsMargins(38, 34, 38, 22)
+        main.setSpacing(14)
 
-        logo_lbl = QLabel()
-        logo_path = "/usr/share/pixmaps/kineticos.png"
-        if os.path.exists(logo_path):
-            pix = QPixmap(logo_path).scaled(
-                64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
-            )
-            logo_lbl.setPixmap(pix)
-        header.addWidget(logo_lbl)
+        # Header (centered like CachyOS Hello)
+        self.title_lbl = QLabel()
+        self.title_lbl.setObjectName("Title")
+        self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        main.addWidget(self.title_lbl)
 
-        title_col = QVBoxLayout()
-        title_col.setSpacing(3)
-        title = QLabel("Welcome to KineticOS")
-        title.setObjectName("Title")
-        subtitle = QLabel("DEV  //  HARDENED  //  ROLLING")
-        subtitle.setObjectName("Subtitle")
-        title_col.addWidget(title)
-        title_col.addWidget(subtitle)
-        header.addLayout(title_col)
-        header.addStretch()
-        outer.addLayout(header)
+        self.desc_lbl = QLabel()
+        self.desc_lbl.setObjectName("Desc")
+        self.desc_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.desc_lbl.setWordWrap(True)
+        main.addWidget(self.desc_lbl)
 
-        # Card
-        card = QWidget()
-        card.setObjectName("Card")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(20, 18, 20, 18)
-        card_layout.setSpacing(14)
+        main.addSpacing(10)
 
-        desc = QLabel(
-            "KineticOS is built on the Arch / CachyOS performance base with preinstalled "
-            "development toolchains and security hardening utilities."
-        )
-        desc.setObjectName("BodyText")
-        desc.setWordWrap(True)
-        card_layout.addWidget(desc)
+        # 3-column grid
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(10)
 
-        install_btn = QPushButton("Launch KineticOS Installer")
-        install_btn.setObjectName("PrimaryBtn")
-        install_btn.clicked.connect(
-            lambda: run_cmd(["/usr/local/bin/calamares-online.sh"])
-        )
-        card_layout.addWidget(install_btn)
+        self.sec_doc = QLabel()
+        self.sec_doc.setObjectName("SectionTitle")
+        self.sec_doc.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        row1 = QHBoxLayout()
-        row1.setSpacing(10)
-        term_btn = QPushButton("Open Terminal")
-        term_btn.clicked.connect(lambda: run_cmd(["alacritty"]))
-        info_btn = QPushButton("System Info")
-        info_btn.clicked.connect(
-            lambda: run_cmd(["alacritty", "-e", "bash", "-c", "cat /etc/os-release; echo; inxi -F; echo; read -p 'Press Enter to close...'"])
-        )
-        row1.addWidget(term_btn)
-        row1.addWidget(info_btn)
-        card_layout.addLayout(row1)
+        self.sec_sup = QLabel()
+        self.sec_sup.setObjectName("SectionTitle")
+        self.sec_sup.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        row2 = QHBoxLayout()
-        row2.setSpacing(10)
-        sec_btn = QPushButton("Firewall & Security Check")
-        sec_btn.clicked.connect(
-            lambda: run_cmd(["alacritty", "-e", "bash", "-c", "sudo lynis audit system --quick; read -p 'Press Enter to close...'"])
-        )
-        git_btn = QPushButton("KineticOS GitHub")
-        git_btn.clicked.connect(
-            lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux"])
-        )
-        row2.addWidget(sec_btn)
-        row2.addWidget(git_btn)
-        card_layout.addLayout(row2)
+        self.sec_proj = QLabel()
+        self.sec_proj.setObjectName("SectionTitle")
+        self.sec_proj.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        outer.addWidget(card)
-        outer.addStretch()
+        grid.addWidget(self.sec_doc, 0, 0)
+        grid.addWidget(self.sec_sup, 0, 1)
+        grid.addWidget(self.sec_proj, 0, 2)
 
-        footer_row = QHBoxLayout()
-        footer = QLabel("KineticOS Live Environment  •  https://github.com/kineticos-linux")
-        footer.setObjectName("Footer")
-        close_btn = QPushButton("Close")
-        close_btn.setFixedWidth(100)
-        close_btn.clicked.connect(self.close)
-        footer_row.addWidget(footer)
-        footer_row.addStretch()
-        footer_row.addWidget(close_btn)
-        outer.addLayout(footer_row)
+        def action_btn(callback) -> QPushButton:
+            b = QPushButton()
+            b.setProperty("class", "ActionBtn")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(callback)
+            return b
+
+        self.btn_readme = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux"]))
+        self.btn_release = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/suspect2xx/KineticOS-Live-ISO/releases"]))
+        self.btn_wiki = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux/.github"]))
+
+        self.btn_sec = action_btn(lambda: run_cmd(["konsole", "-e", "bash", "-c", "sudo lynis audit system --quick; read -p 'Press Enter...'"]))
+        self.btn_sysinfo = action_btn(lambda: run_cmd(["konsole", "-e", "bash", "-c", "fastfetch; echo; inxi -F; echo; read -p 'Press Enter...'"]))
+        self.btn_term = action_btn(lambda: run_cmd(["konsole"]))
+
+        self.btn_involve = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux"]))
+        self.btn_source = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/suspect2xx/KineticOS-Live-ISO"]))
+        self.btn_settings = action_btn(lambda: run_cmd(["xdg-open", "https://github.com/kineticos-linux/KineticOS-Settings"]))
+
+        grid.addWidget(self.btn_readme, 1, 0)
+        grid.addWidget(self.btn_release, 2, 0)
+        grid.addWidget(self.btn_wiki, 3, 0)
+
+        grid.addWidget(self.btn_sec, 1, 1)
+        grid.addWidget(self.btn_sysinfo, 2, 1)
+        grid.addWidget(self.btn_term, 3, 1)
+
+        grid.addWidget(self.btn_involve, 1, 2)
+        grid.addWidget(self.btn_source, 2, 2)
+        grid.addWidget(self.btn_settings, 3, 2)
+
+        main.addLayout(grid)
+        main.addSpacing(14)
+
+        # Installation centered block (exact match to CachyOS Hello)
+        self.sec_inst = QLabel()
+        self.sec_inst.setObjectName("SectionTitle")
+        self.sec_inst.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        main.addWidget(self.sec_inst)
+
+        inst_row = QHBoxLayout()
+        inst_row.addStretch()
+        self.btn_install = action_btn(lambda: run_cmd(["/usr/local/bin/calamares-online.sh"]))
+        self.btn_install.setFixedWidth(215)
+        inst_row.addWidget(self.btn_install)
+        inst_row.addStretch()
+        main.addLayout(inst_row)
+
+        main.addStretch()
+
+        # Bottom bar: Language | Social Icons | Launch at start
+        bottom = QHBoxLayout()
+        bottom.setSpacing(10)
+
+        self.lang_box = QComboBox()
+        self.lang_box.addItem("English", "en")
+        self.lang_box.addItem("Русский", "ru")
+        self.lang_box.currentIndexChanged.connect(self.apply_lang)
+        bottom.addWidget(self.lang_box)
+
+        bottom.addStretch()
+
+        social_links = [
+            ("github", "GitHub", "https://github.com/kineticos-linux"),
+            ("telegram", "Telegram", "https://t.me/kineticos_linux"),
+            ("discord", "Discord", "https://discord.gg/kineticos"),
+            ("reddit", "Reddit", "https://reddit.com/r/kineticos"),
+        ]
+        for key, tip, url in social_links:
+            sb = QPushButton()
+            sb.setProperty("class", "SocialBtn")
+            sb.setIcon(make_svg_icon(SVG_ICONS[key], 18))
+            sb.setToolTip(f"{tip}: {url}")
+            sb.setCursor(Qt.CursorShape.PointingHandCursor)
+            sb.clicked.connect(lambda _checked, u=url: run_cmd(["xdg-open", u]))
+            bottom.addWidget(sb)
+
+        bottom.addStretch()
+
+        self.autostart_cb = QCheckBox()
+        self.autostart_cb.setChecked(os.path.exists(AUTOSTART_PATH))
+        self.autostart_cb.toggled.connect(self.toggle_autostart)
+        bottom.addWidget(self.autostart_cb)
+
+        main.addLayout(bottom)
+
+        self.apply_lang()
+
+    def apply_lang(self) -> None:
+        code = self.lang_box.currentData() or "en"
+        t = TEXTS[code]
+        self.title_lbl.setText(t["title"])
+        self.desc_lbl.setText(t["desc"])
+        self.sec_doc.setText(t["doc"])
+        self.sec_sup.setText(t["sup"])
+        self.sec_proj.setText(t["proj"])
+        self.sec_inst.setText(t["inst"])
+        self.btn_readme.setText(t["readme"])
+        self.btn_release.setText(t["release"])
+        self.btn_wiki.setText(t["wiki"])
+        self.btn_sec.setText(t["sec"])
+        self.btn_sysinfo.setText(t["sysinfo"])
+        self.btn_term.setText(t["terminal"])
+        self.btn_involve.setText(t["involve"])
+        self.btn_source.setText(t["source"])
+        self.btn_settings.setText(t["settings"])
+        self.btn_install.setText(t["launch_inst"])
+        self.autostart_cb.setText(t["autostart"])
+
+    def toggle_autostart(self, enabled: bool) -> None:
+        try:
+            if enabled:
+                os.makedirs(os.path.dirname(AUTOSTART_PATH), exist_ok=True)
+                with open(AUTOSTART_PATH, "w", encoding="utf-8") as f:
+                    f.write(AUTOSTART_CONTENT)
+            elif os.path.exists(AUTOSTART_PATH):
+                os.remove(AUTOSTART_PATH)
+        except Exception as exc:
+            print(f"Autostart toggle failed: {exc}", file=sys.stderr)
 
 
 def main() -> None:
