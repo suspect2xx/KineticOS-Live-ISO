@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=KineticOS
+Description=Minimal dark cyan boot splash for KineticOS
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/kineticos
+ScriptFile=/usr/share/plymouth/themes/kineticos/kineticos.script

@@ -18,7 +18,7 @@ main() {
     timedatectl set-ntp true
 
     local progname="$(basename "$0")"
-    local log="/home/liveuser/cachy-install.log"
+    local log="/home/liveuser/kinetic-install.log"
     local mode="online"  # TODO: keep this line for now
 
     local SYSTEM=""

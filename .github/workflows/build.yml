@@ -80,7 +80,7 @@ jobs:
         if: steps.local.outputs.local_iso != 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: cachyos-desktop-linux-${{ steps.date.outputs.builddate }}
+          name: kineticos-desktop-linux-${{ steps.date.outputs.builddate }}
           path: out/desktop/*
 
   # Self-hosted only: upload the artifact next to the tests instead of before them
@@ -93,7 +93,7 @@ jobs:
       - name: Upload ISO to artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: cachyos-desktop-linux-${{ needs.build.outputs.builddate }}
+          name: kineticos-desktop-linux-${{ needs.build.outputs.builddate }}
           path: /srv/gha/liveiso/${{ github.run_id }}/*
 
   quicktest:
@@ -150,8 +150,8 @@ jobs:
         run: |
           src="/liveiso/${GITHUB_RUN_ID}"
           if [ -d "$src" ]; then
-            mkdir -p machines/cachyos-dailylive
-            cp "$src"/* machines/cachyos-dailylive/
+            mkdir -p machines/kineticos-dailylive
+            cp "$src"/* machines/kineticos-dailylive/
             echo "found=true" >> "$GITHUB_OUTPUT"
           else
             echo "$src not found, downloading the artifact instead"
@@ -162,13 +162,13 @@ jobs:
         if: steps.local-iso.outputs.found != 'true'
         uses: actions/download-artifact@v4
         with:
-          name: cachyos-desktop-linux-${{ needs.build.outputs.builddate }}
-          path: machines/cachyos-dailylive
+          name: kineticos-desktop-linux-${{ needs.build.outputs.builddate }}
+          path: machines/kineticos-dailylive
 
       - name: Run quicktest
         id: quicktest
         run: |
-          ./quicktest/quicktest test_install_calamares cachyos dailylive
+          ./quicktest/quicktest test_install_calamares kineticos dailylive
         env:
           QT_NOTIFY: "false"
           QT_OPEN_RESULTS: "false"
@@ -185,5 +185,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cachyos-desktop-linux-results-${{needs.build.outputs.builddate}}-${{ matrix.bootloader }}-${{ matrix.filesystem }}
+          name: kineticos-desktop-linux-results-${{needs.build.outputs.builddate}}-${{ matrix.bootloader }}-${{ matrix.filesystem }}
           path: results/*

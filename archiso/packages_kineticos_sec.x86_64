@@ -1,0 +1,30 @@
+# KineticOS Optional Security / RE Profile
+# Install later on demand via: sudo pacman -S --needed - < packages_kineticos_sec.x86_64
+# Kept out of the main Live ISO to keep image size fast and clean.
+
+# Recon / Web
+amass
+ffuf
+gobuster
+httpx
+mitmproxy
+nikto
+sqlmap
+subfinder
+
+# Traffic / Wireless
+aircrack-ng
+wireshark-qt
+
+# Binary Analysis / RE
+binwalk
+gdb
+radare2
+strace
+ltrace
+pwndbg
+
+# Secrets / Audit
+trivy
+semgrep
+gitleaks
