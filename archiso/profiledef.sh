@@ -29,5 +29,6 @@ file_permissions=(
   ["/usr/local/bin/remove-nvidia"]="0:0:755"
   ["/usr/local/bin/prepare-live-desktop.sh"]="0:0:755"
   ["/usr/local/bin/kineticos-hello"]="0:0:755"
+  ["/usr/local/bin/kineticos-installer"]="0:0:755"
   ["/usr/local/bin/pkexec-wrapper"]="0:0:755"
 )

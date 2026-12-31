@@ -1,0 +1,653 @@
+#!/usr/bin/env python3
+import json
+import os
+import shlex
+import subprocess
+import sys
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFormLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+STYLE = """
+QMainWindow, QWidget#Root {
+    background-color: #212428;
+    color: #eff1f5;
+    font-family: "Noto Sans", "Segoe UI", sans-serif;
+}
+QLabel {
+    color: #eff1f5;
+    background: transparent;
+}
+#HeaderTitle {
+    font-size: 20px;
+    font-weight: 700;
+    color: #f3f5f8;
+}
+#HeaderSub {
+    font-size: 12px;
+    color: #9aa3b2;
+}
+#StepBadge {
+    font-size: 11px;
+    font-weight: 700;
+    color: #3daee9;
+    letter-spacing: 0.8px;
+}
+#Card {
+    background-color: #272b30;
+    border: 1px solid #353a41;
+    border-radius: 6px;
+}
+#Warn {
+    color: #f2a65a;
+    font-size: 12px;
+}
+QLineEdit, QComboBox {
+    background-color: #2d3136;
+    color: #eff1f5;
+    border: 1px solid #3c4148;
+    border-radius: 5px;
+    padding: 7px 10px;
+    font-size: 12.5px;
+}
+QLineEdit:focus, QComboBox:focus {
+    border-color: #3daee9;
+}
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+QComboBox QAbstractItemView {
+    background-color: #262a2e;
+    color: #eff1f5;
+    border: 1px solid #3c4148;
+    selection-background-color: #3a4048;
+}
+QCheckBox {
+    color: #dce1e8;
+    font-size: 12.5px;
+    spacing: 8px;
+}
+QPushButton {
+    background-color: #2d3136;
+    color: #e6e9ef;
+    border: 1px solid #3c4148;
+    border-radius: 5px;
+    padding: 8px 18px;
+    font-size: 12.5px;
+    font-weight: 500;
+    min-width: 96px;
+}
+QPushButton:hover {
+    background-color: #353a41;
+    border-color: #4f5761;
+}
+QPushButton:disabled {
+    color: #6b7280;
+    background-color: #25282c;
+    border-color: #2f3338;
+}
+QPushButton#PrimaryBtn {
+    background-color: #3daee9;
+    color: #14181c;
+    border: 1px solid #3daee9;
+    font-weight: 700;
+}
+QPushButton#PrimaryBtn:hover {
+    background-color: #54bdf2;
+}
+QPushButton#DangerBtn {
+    background-color: #c94a4a;
+    color: #ffffff;
+    border: 1px solid #c94a4a;
+    font-weight: 700;
+}
+QPushButton#DangerBtn:hover {
+    background-color: #d95b5b;
+}
+QProgressBar {
+    background-color: #2d3136;
+    border: 1px solid #3c4148;
+    border-radius: 5px;
+    height: 16px;
+    text-align: center;
+    color: #eff1f5;
+    font-size: 11px;
+}
+QProgressBar::chunk {
+    background-color: #3daee9;
+    border-radius: 4px;
+}
+QPlainTextEdit {
+    background-color: #181a1d;
+    color: #cfd6e0;
+    border: 1px solid #353a41;
+    border-radius: 5px;
+    font-family: "JetBrains Mono", "Consolas", monospace;
+    font-size: 11.5px;
+}
+"""
+
+
+def list_disks() -> list[tuple[str, str]]:
+    """Return list of (device_path, display_label) for block disks."""
+    try:
+        out = subprocess.check_output(
+            ["lsblk", "-J", "-d", "-o", "NAME,SIZE,MODEL,TYPE"],
+            text=True,
+        )
+        data = json.loads(out)
+        disks = []
+        for dev in data.get("blockdevices", []):
+            if dev.get("type") != "disk":
+                continue
+            name = dev.get("name", "")
+            if name.startswith(("loop", "sr", "zram")):
+                continue
+            size = dev.get("size", "?")
+            model = (dev.get("model") or "Disk").strip()
+            disks.append((f"/dev/{name}", f"/dev/{name}  —  {size}  ({model})"))
+        return disks
+    except Exception:
+        return []
+
+
+def is_uefi() -> bool:
+    return os.path.isdir("/sys/firmware/efi")
+
+
+def part_name(disk: str, num: int) -> str:
+    if any(disk.endswith(str(i)) for i in range(10)) or "nvme" in disk or "mmcblk" in disk:
+        return f"{disk}p{num}"
+    return f"{disk}{num}"
+
+
+class InstallWorker(QThread):
+    log = pyqtSignal(str)
+    progress = pyqtSignal(int, str)
+    finished_ok = pyqtSignal(bool, str)
+
+    def __init__(self, cfg: dict) -> None:
+        super().__init__()
+        self.cfg = cfg
+
+    def run_sh(self, cmd: str, check: bool = True) -> int:
+        self.log.emit(f"$ {cmd}")
+        if self.cfg["dry_run"]:
+            return 0
+        proc = subprocess.Popen(
+            ["bash", "-c", cmd],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            self.log.emit(line.rstrip("\n"))
+        rc = proc.wait()
+        if check and rc != 0:
+            raise RuntimeError(f"Command failed (exit {rc}): {cmd}")
+        return rc
+
+    def run(self) -> None:
+        c = self.cfg
+        disk = c["disk"]
+        p_efi = part_name(disk, 1)
+        p_root = part_name(disk, 2)
+        root_dev = "/dev/mapper/cryptroot" if c["encrypt"] else p_root
+        uefi = is_uefi()
+
+        try:
+            self.progress.emit(5, "Preparing disk...")
+            if c["dry_run"]:
+                self.log.emit("[DRY-RUN] No changes will be written to disk.")
+
+            self.run_sh("timedatectl set-ntp true || true", check=False)
+            self.run_sh("umount -R /mnt 2>/dev/null || true", check=False)
+            self.run_sh("cryptsetup close cryptroot 2>/dev/null || true", check=False)
+
+            self.progress.emit(12, f"Partitioning {disk}...")
+            self.run_sh(f"sgdisk --zap-all {shlex.quote(disk)}")
+            if uefi:
+                self.run_sh(
+                    f"sgdisk -n 1:0:+512M -t 1:ef00 -c 1:EFI "
+                    f"-n 2:0:0 -t 2:8300 -c 2:KINETICOS {shlex.quote(disk)}"
+                )
+            else:
+                self.run_sh(
+                    f"sgdisk -n 1:0:+2M -t 1:ef02 -c 1:BIOSBOOT "
+                    f"-n 2:0:0 -t 2:8300 -c 2:KINETICOS {shlex.quote(disk)}"
+                )
+            self.run_sh(f"partprobe {shlex.quote(disk)} && sleep 1", check=False)
+
+            self.progress.emit(22, "Formatting filesystems...")
+            if uefi:
+                self.run_sh(f"mkfs.fat -F32 -n EFI {shlex.quote(p_efi)}")
+
+            if c["encrypt"]:
+                self.log.emit("Setting up LUKS2 encryption on root partition...")
+                pw = shlex.quote(c["luks_pass"])
+                self.run_sh(
+                    f"printf '%s' {pw} | cryptsetup luksFormat --type luks2 --batch-mode {shlex.quote(p_root)} -"
+                )
+                self.run_sh(
+                    f"printf '%s' {pw} | cryptsetup open {shlex.quote(p_root)} cryptroot -"
+                )
+
+            if c["fs"] == "btrfs":
+                self.run_sh(f"mkfs.btrfs -f -L KineticOS {shlex.quote(root_dev)}")
+                self.run_sh(f"mount {shlex.quote(root_dev)} /mnt")
+                self.run_sh("btrfs subvolume create /mnt/@ && btrfs subvolume create /mnt/@home")
+                self.run_sh("umount /mnt")
+                self.run_sh(f"mount -o compress=zstd,subvol=@ {shlex.quote(root_dev)} /mnt")
+                self.run_sh(f"mkdir -p /mnt/home && mount -o compress=zstd,subvol=@home {shlex.quote(root_dev)} /mnt/home")
+            else:
+                self.run_sh(f"mkfs.ext4 -F -L KineticOS {shlex.quote(root_dev)}")
+                self.run_sh(f"mount {shlex.quote(root_dev)} /mnt")
+
+            if uefi:
+                self.run_sh(f"mkdir -p /mnt/boot && mount {shlex.quote(p_efi)} /mnt/boot")
+
+            self.progress.emit(35, "Installing KineticOS base & packages (pacstrap)...")
+            pkgs = [
+                "base",
+                "base-devel",
+                c["kernel"],
+                f"{c['kernel']}-headers",
+                "linux-firmware",
+                "networkmanager",
+                "sudo",
+                "grub",
+                "efibootmgr",
+                "btrfs-progs",
+                "cryptsetup",
+                "plasma-desktop",
+                "sddm",
+                "konsole",
+                "alacritty",
+                "dolphin",
+                "firefox",
+                "python-pyqt6",
+                "git",
+                "neovim",
+                "tmux",
+                "ripgrep",
+                "fd",
+                "fzf",
+                "fastfetch",
+                "ufw",
+                "apparmor",
+                "firejail",
+                "lynis",
+                "keepassxc",
+                "wireguard-tools",
+                "noto-fonts",
+                "pipewire",
+                "pipewire-pulse",
+                "wireplumber",
+            ]
+            self.run_sh(f"pacstrap -K /mnt {' '.join(pkgs)}")
+
+            self.progress.emit(72, "Generating fstab & KineticOS branding...")
+            self.run_sh("genfstab -U /mnt >> /mnt/etc/fstab")
+
+            host = shlex.quote(c["hostname"])
+            tz = shlex.quote(c["timezone"])
+            loc = shlex.quote(c["locale"])
+            user = shlex.quote(c["username"])
+            pw = shlex.quote(c["password"])
+
+            chroot_cmds = [
+                f"ln -sf /usr/share/zoneinfo/{tz} /etc/localtime",
+                "hwclock --systohc",
+                f"sed -i 's/^#{loc}/{loc}/' /etc/locale.gen && locale-gen",
+                f"echo 'LANG={loc}' > /etc/locale.conf",
+                f"echo {host} > /etc/hostname",
+                f"printf '127.0.0.1 localhost\\n::1 localhost\\n127.0.1.1 {c['hostname']}.localdomain {c['hostname']}\\n' > /etc/hosts",
+                f"echo 'root:{c['password']}' | chpasswd",
+                f"useradd -m -G wheel,audio,video,storage -s /bin/bash {user}",
+                f"echo '{c['username']}:{c['password']}' | chpasswd",
+                "sed -i 's/^# %wheel ALL=(ALL:ALL) ALL/%wheel ALL=(ALL:ALL) ALL/' /etc/sudoers",
+                "systemctl enable NetworkManager sddm apparmor ufw || true",
+                'printf \'NAME="KineticOS"\\nPRETTY_NAME="KineticOS"\\nID=kineticos\\nID_LIKE=arch\\nBUILD_ID=rolling\\nANSI_COLOR="38;2;0;229;255"\\nHOME_URL="https://github.com/kineticos-linux"\\nLOGO=kineticos\\n\' > /etc/os-release',
+                'printf \'DISTRIB_ID=KineticOS\\nDISTRIB_RELEASE=rolling\\nDISTRIB_DESCRIPTION="KineticOS Linux"\\n\' > /etc/lsb-release',
+            ]
+            if c["encrypt"]:
+                chroot_cmds.append(
+                    "sed -i 's/HOOKS=(.*)/HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block encrypt filesystems fsck)/' /etc/mkinitcpio.conf"
+                )
+                chroot_cmds.append("mkinitcpio -P")
+
+            self.progress.emit(82, "Configuring system inside chroot...")
+            for cmd in chroot_cmds:
+                self.run_sh(f"arch-chroot /mnt bash -c {shlex.quote(cmd)}")
+
+            # Copy KineticOS Hello & fastfetch config if present in Live environment
+            self.run_sh(
+                "if [ -f /usr/local/bin/kineticos-hello ]; then cp /usr/local/bin/kineticos-hello /mnt/usr/local/bin/ && chmod +x /mnt/usr/local/bin/kineticos-hello; fi",
+                check=False,
+            )
+            self.run_sh(
+                "if [ -d /usr/share/fastfetch ]; then mkdir -p /mnt/usr/share/fastfetch && cp -r /usr/share/fastfetch/* /mnt/usr/share/fastfetch/; fi",
+                check=False,
+            )
+
+            self.progress.emit(92, "Installing GRUB bootloader...")
+            if c["encrypt"]:
+                self.run_sh(
+                    f"UUID=$(blkid -s UUID -o value {shlex.quote(p_root)}); "
+                    f"arch-chroot /mnt sed -i \"s|GRUB_CMDLINE_LINUX=\\\"\\\"|GRUB_CMDLINE_LINUX=\\\"cryptdevice=UUID=$UUID:cryptroot root=/dev/mapper/cryptroot\\\"|\" /etc/default/grub"
+                )
+            if uefi:
+                self.run_sh(
+                    "arch-chroot /mnt grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=KineticOS"
+                )
+            else:
+                self.run_sh(
+                    f"arch-chroot /mnt grub-install --target=i386-pc {shlex.quote(disk)}"
+                )
+            self.run_sh("arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg")
+
+            self.progress.emit(100, "Installation complete!")
+            self.finished_ok.emit(
+                True,
+                "Dry-run finished cleanly. No disk changes were made."
+                if c["dry_run"]
+                else "KineticOS has been installed! You can now reboot and remove the ISO.",
+            )
+        except Exception as exc:
+            self.log.emit(f"ERROR: {exc}")
+            self.finished_ok.emit(False, str(exc))
+
+
+class KineticInstaller(QMainWindow):
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowTitle("KineticOS Installer")
+        self.setFixedSize(720, 500)
+        icon_path = "/usr/share/pixmaps/kineticos.png"
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
+        root = QWidget()
+        root.setObjectName("Root")
+        self.setCentralWidget(root)
+        outer = QVBoxLayout(root)
+        outer.setContentsMargins(28, 22, 28, 20)
+        outer.setSpacing(14)
+
+        # Header
+        self.step_badge = QLabel("STEP 1 OF 4")
+        self.step_badge.setObjectName("StepBadge")
+        self.header_title = QLabel("KineticOS Installer")
+        self.header_title.setObjectName("HeaderTitle")
+        self.header_sub = QLabel(
+            f"Mode: {'UEFI' if is_uefi() else 'BIOS'}  •  No external calamares / boost-libs dependency"
+        )
+        self.header_sub.setObjectName("HeaderSub")
+        outer.addWidget(self.step_badge)
+        outer.addWidget(self.header_title)
+        outer.addWidget(self.header_sub)
+
+        # Pages
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_disk_page())
+        self.stack.addWidget(self._build_user_page())
+        self.stack.addWidget(self._build_summary_page())
+        self.stack.addWidget(self._build_progress_page())
+        outer.addWidget(self.stack, 1)
+
+        # Nav bar
+        nav = QHBoxLayout()
+        self.btn_back = QPushButton("Back")
+        self.btn_back.clicked.connect(self.go_back)
+        self.btn_next = QPushButton("Next")
+        self.btn_next.setObjectName("PrimaryBtn")
+        self.btn_next.clicked.connect(self.go_next)
+        nav.addWidget(self.btn_back)
+        nav.addStretch()
+        nav.addWidget(self.btn_next)
+        outer.addLayout(nav)
+
+        self.worker: InstallWorker | None = None
+        self._update_nav()
+
+    def _card(self) -> tuple[QWidget, QVBoxLayout]:
+        w = QWidget()
+        w.setObjectName("Card")
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(20, 18, 20, 18)
+        lay.setSpacing(12)
+        return w, lay
+
+    def _build_disk_page(self) -> QWidget:
+        card, lay = self._card()
+        form = QFormLayout()
+        form.setSpacing(12)
+
+        self.disk_box = QComboBox()
+        for path, label in list_disks():
+            self.disk_box.addItem(label, path)
+        if self.disk_box.count() == 0:
+            self.disk_box.addItem("No disks detected (check VM storage)", "")
+
+        self.fs_box = QComboBox()
+        self.fs_box.addItem("btrfs (recommended, zstd compression)", "btrfs")
+        self.fs_box.addItem("ext4 (classic)", "ext4")
+
+        self.kernel_box = QComboBox()
+        self.kernel_box.addItem("linux-cachyos (performance)", "linux-cachyos")
+        self.kernel_box.addItem("linux-cachyos-lts (long-term stability)", "linux-cachyos-lts")
+
+        self.encrypt_cb = QCheckBox("Encrypt root partition with LUKS2")
+        self.luks_edit = QLineEdit()
+        self.luks_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.luks_edit.setPlaceholderText("LUKS encryption passphrase")
+        self.luks_edit.setEnabled(False)
+        self.encrypt_cb.toggled.connect(self.luks_edit.setEnabled)
+
+        self.dry_run_cb = QCheckBox("Dry-run mode (simulate commands without wiping disk)")
+
+        form.addRow("Target disk:", self.disk_box)
+        form.addRow("Filesystem:", self.fs_box)
+        form.addRow("Kernel:", self.kernel_box)
+        lay.addLayout(form)
+        lay.addWidget(self.encrypt_cb)
+        lay.addWidget(self.luks_edit)
+        lay.addWidget(self.dry_run_cb)
+
+        warn = QLabel("WARNING: When dry-run is off, the selected disk will be completely erased.")
+        warn.setObjectName("Warn")
+        lay.addWidget(warn)
+        lay.addStretch()
+        return card
+
+    def _build_user_page(self) -> QWidget:
+        card, lay = self._card()
+        form = QFormLayout()
+        form.setSpacing(12)
+
+        self.host_edit = QLineEdit("KineticOS")
+        self.user_edit = QLineEdit("kinetic")
+        self.pass_edit = QLineEdit()
+        self.pass_edit.setEchoMode(QLineEdit.EchoMode.Password)
+        self.pass_edit.setPlaceholderText("Password (also used for root)")
+
+        self.tz_box = QComboBox()
+        for tz in ["Europe/Moscow", "UTC", "Europe/Berlin", "Europe/London", "America/New_York", "Asia/Tokyo"]:
+            self.tz_box.addItem(tz, tz)
+
+        self.locale_box = QComboBox()
+        self.locale_box.addItem("en_US.UTF-8", "en_US.UTF-8")
+        self.locale_box.addItem("ru_RU.UTF-8", "ru_RU.UTF-8")
+
+        form.addRow("Hostname:", self.host_edit)
+        form.addRow("Username:", self.user_edit)
+        form.addRow("Password:", self.pass_edit)
+        form.addRow("Timezone:", self.tz_box)
+        form.addRow("Locale:", self.locale_box)
+        lay.addLayout(form)
+        lay.addStretch()
+        return card
+
+    def _build_summary_page(self) -> QWidget:
+        card, lay = self._card()
+        self.summary_lbl = QLabel()
+        self.summary_lbl.setWordWrap(True)
+        self.summary_lbl.setStyleSheet("font-size: 13px; color: #dce1e8; line-height: 1.5;")
+        lay.addWidget(self.summary_lbl)
+        lay.addStretch()
+        return card
+
+    def _build_progress_page(self) -> QWidget:
+        card, lay = self._card()
+        self.prog_status = QLabel("Starting...")
+        self.prog_bar = QProgressBar()
+        self.prog_bar.setRange(0, 100)
+        self.log_box = QPlainTextEdit()
+        self.log_box.setReadOnly(True)
+        lay.addWidget(self.prog_status)
+        lay.addWidget(self.prog_bar)
+        lay.addWidget(self.log_box, 1)
+        return card
+
+    def _collect_cfg(self) -> dict:
+        return {
+            "disk": self.disk_box.currentData() or "",
+            "fs": self.fs_box.currentData(),
+            "kernel": self.kernel_box.currentData(),
+            "encrypt": self.encrypt_cb.isChecked(),
+            "luks_pass": self.luks_edit.text(),
+            "dry_run": self.dry_run_cb.isChecked(),
+            "hostname": self.host_edit.text().strip() or "KineticOS",
+            "username": self.user_edit.text().strip() or "kinetic",
+            "password": self.pass_edit.text(),
+            "timezone": self.tz_box.currentData(),
+            "locale": self.locale_box.currentData(),
+        }
+
+    def _update_nav(self) -> None:
+        idx = self.stack.currentIndex()
+        titles = [
+            ("STEP 1 OF 4", "Disk & Encryption"),
+            ("STEP 2 OF 4", "User & Region"),
+            ("STEP 3 OF 4", "Confirm Installation"),
+            ("STEP 4 OF 4", "Installing KineticOS"),
+        ]
+        badge, title = titles[idx]
+        self.step_badge.setText(badge)
+        self.header_title.setText(title)
+
+        self.btn_back.setEnabled(idx in (1, 2))
+        if idx == 2:
+            self.btn_next.setText("Install Now")
+            self.btn_next.setObjectName("DangerBtn")
+        elif idx == 3:
+            self.btn_next.setText("Close")
+            self.btn_next.setObjectName("PrimaryBtn")
+            self.btn_next.setEnabled(False)
+        else:
+            self.btn_next.setText("Next")
+            self.btn_next.setObjectName("PrimaryBtn")
+            self.btn_next.setEnabled(True)
+        self.btn_next.style().unpolish(self.btn_next)
+        self.btn_next.style().polish(self.btn_next)
+
+    def go_back(self) -> None:
+        idx = self.stack.currentIndex()
+        if idx > 0 and idx < 3:
+            self.stack.setCurrentIndex(idx - 1)
+            self._update_nav()
+
+    def go_next(self) -> None:
+        idx = self.stack.currentIndex()
+        cfg = self._collect_cfg()
+
+        if idx == 0:
+            if not cfg["disk"] and not cfg["dry_run"]:
+                QMessageBox.warning(self, "No disk", "Select a target disk or enable dry-run mode.")
+                return
+            if cfg["encrypt"] and not cfg["luks_pass"]:
+                QMessageBox.warning(self, "LUKS Password", "Enter a LUKS encryption passphrase.")
+                return
+            self.stack.setCurrentIndex(1)
+        elif idx == 1:
+            if not cfg["password"]:
+                QMessageBox.warning(self, "Password required", "Please enter a user password.")
+                return
+            self.summary_lbl.setText(
+                f"<b>Target disk:</b> {cfg['disk'] or '(dry-run)'}<br>"
+                f"<b>Filesystem:</b> {cfg['fs']}<br>"
+                f"<b>Kernel:</b> {cfg['kernel']}<br>"
+                f"<b>LUKS2 Encryption:</b> {'Yes' if cfg['encrypt'] else 'No'}<br>"
+                f"<b>Bootloader:</b> GRUB ({'UEFI' if is_uefi() else 'BIOS'})<br>"
+                f"<b>Hostname:</b> {cfg['hostname']}<br>"
+                f"<b>Username:</b> {cfg['username']}<br>"
+                f"<b>Timezone / Locale:</b> {cfg['timezone']}  /  {cfg['locale']}<br>"
+                f"<b>Mode:</b> {'DRY-RUN (no disk writes)' if cfg['dry_run'] else 'LIVE INSTALL (disk will be erased)'}"
+            )
+            self.stack.setCurrentIndex(2)
+        elif idx == 2:
+            if not cfg["dry_run"]:
+                ans = QMessageBox.warning(
+                    self,
+                    "Confirm disk erase",
+                    f"ALL DATA on {cfg['disk']} will be permanently erased.\nContinue?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if ans != QMessageBox.StandardButton.Yes:
+                    return
+            self.stack.setCurrentIndex(3)
+            self._update_nav()
+            self.worker = InstallWorker(cfg)
+            self.worker.log.connect(self.log_box.appendPlainText)
+            self.worker.progress.connect(self._on_progress)
+            self.worker.finished_ok.connect(self._on_finished)
+            self.worker.start()
+            return
+        elif idx == 3:
+            self.close()
+            return
+        self._update_nav()
+
+    def _on_progress(self, pct: int, msg: str) -> None:
+        self.prog_bar.setValue(pct)
+        self.prog_status.setText(msg)
+
+    def _on_finished(self, ok: bool, msg: str) -> None:
+        self.btn_next.setEnabled(True)
+        if ok:
+            QMessageBox.information(self, "KineticOS Installer", msg)
+        else:
+            QMessageBox.critical(self, "Installation failed", msg)
+
+
+def main() -> None:
+    app = QApplication(sys.argv)
+    app.setStyleSheet(STYLE)
+    app.setFont(QFont("Noto Sans", 10))
+    win = KineticInstaller()
+    win.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

@@ -295,7 +295,7 @@ class KineticHello(QMainWindow):
 
         inst_row = QHBoxLayout()
         inst_row.addStretch()
-        self.btn_install = action_btn(lambda: run_cmd(["/usr/local/bin/calamares-online.sh"]))
+        self.btn_install = action_btn(lambda: run_cmd(["/usr/local/bin/kineticos-installer"]))
         self.btn_install.setFixedWidth(215)
         inst_row.addWidget(self.btn_install)
         inst_row.addStretch()
